@@ -1,5 +1,5 @@
 /**
- * Header — dark navy bar: Mavrix logo | MailClean Pro | right-side slot
+ * Header — dark navy bar: Mavrix logo | MailClean Pro | tagline + action slot (right)
  */
 import React from 'react';
 
@@ -22,13 +22,11 @@ export default function Header({ rightSlot }) {
             </div>
           </div>
 
-          {/* Centre — tagline (hidden on small screens) */}
-          <span className="hidden md:block text-gray-400 text-xs tracking-wide">
-            Bulk Email Verification &amp; Cleaning Tool
-          </span>
-
-          {/* Right — contextual action slot (e.g. "Start Over" button) */}
-          <div className="flex items-center">
+          {/* Right — tagline + contextual action slot */}
+          <div className="flex items-center gap-4">
+            <span className="hidden md:block text-gray-400 text-xs tracking-wide">
+              Bulk Email Verification &amp; Cleaning Tool
+            </span>
             {rightSlot ?? null}
           </div>
         </div>
