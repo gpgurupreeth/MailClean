@@ -1,42 +1,138 @@
 # MailClean Pro
 
-**Bulk Email Verification & Cleaning Tool**  
+**Bulk Email Verification & Cleaning Tool**
 Developed by **Mavrix Technologies**
 
 ---
 
 ## Overview
 
-MailClean Pro is a lightweight web application that allows users to:
+MailClean Pro verifies and cleans lists of email addresses without storing any data permanently. Upload a CSV or XLSX file (or paste addresses directly), configure verification options, then download the clean list.
 
-1. Upload CSV/XLSX files or paste email addresses
-2. Verify email addresses using independent verification modules
-3. Identify duplicates, invalid addresses, and disposable email domains
-4. Clean the dataset according to clearly defined rules
-5. Download cleaned CSV or Excel files
+**Verification checks (in priority order):**
+1. **Syntax** — RFC 5321/5322 format validation
+2. **Duplicate** — case-insensitive deduplication within the batch
+3. **Disposable** — known temporary email providers (mailinator, guerrillamail, etc.)
+4. **DNS** — domain A/AAAA record existence
+5. **MX** — mail exchange records (domain can receive email)
+
+**Output classifications:** `valid`, `invalid`, `duplicate`, `disposable`, `unknown`, `risky`
+
+**Privacy guarantee:** no database, no authentication, no persistent storage. All data is held in memory for 60 minutes then automatically deleted.
 
 ---
 
-## Technology Stack
+## Quick Start
 
-### Frontend
-- React 18
-- Vite 6
-- Tailwind CSS
-- Axios
+### Prerequisites
+
+| Tool | Version |
+|------|---------|
+| Python | 3.11+ |
+| Node.js | 18+ |
+| npm | 9+ |
+
+### 1 — Backend
+
+```powershell
+cd backend
+python -m venv venv
+.\venv\Scripts\Activate.ps1          # Windows
+# source venv/bin/activate            # macOS/Linux
+pip install -r requirements.txt
+copy ..\\.env.example .env           # Windows
+# cp ../.env.example .env            # macOS/Linux
+uvicorn app.main:app --reload
+```
+
+Backend starts on **http://localhost:8000**
+Interactive API docs at **http://localhost:8000/api/docs**
+
+### 2 — Frontend
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+Frontend starts on **http://localhost:5173**
+
+---
+
+## Usage
+
+1. Open **http://localhost:5173**
+2. **Upload** a CSV/XLSX file or **paste** email addresses
+3. **Review** the data preview and confirm the email column
+4. **Configure** verification options (DNS checks, disposable exclusion)
+5. **Start** verification — watch the live progress bar
+6. **Download** the clean list (CSV or XLSX) or the full report
+
+---
+
+## Configuration (`.env`)
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `MAX_FILE_SIZE_MB` | `10` | Upload size limit |
+| `MAX_RECORDS` | `50000` | Row limit per job |
+| `MAX_WORKERS` | `20` | Verification thread pool size |
+| `DNS_TIMEOUT` | `5` | DNS lookup timeout (seconds) |
+| `MX_TIMEOUT` | `5` | MX lookup timeout (seconds) |
+| `REQUEST_DELAY` | `0.1` | Delay between DNS requests (seconds) |
+| `ENABLE_SMTP_CHECK` | `False` | Enable SMTP probing (optional) |
+| `JOB_EXPIRATION_MINUTES` | `60` | In-memory job TTL |
+| `VITE_API_URL` | `http://localhost:8000` | Frontend API base URL |
+
+---
+
+## API Endpoints
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/health` | Liveness probe |
+| `POST` | `/api/v1/input/upload` | Upload CSV/XLSX |
+| `POST` | `/api/v1/input/paste` | Paste email list |
+| `GET` | `/api/v1/input/{id}/preview` | Preview parsed rows |
+| `DELETE` | `/api/v1/input/{id}` | Delete input |
+| `POST` | `/api/v1/verify/start` | Start verification job |
+| `GET` | `/api/v1/verify/{id}/progress` | Poll job progress |
+| `GET` | `/api/v1/verify/{id}/results` | Get full results |
+| `POST` | `/api/v1/verify/{id}/cancel` | Cancel running job |
+| `GET` | `/api/v1/download/{id}/clean.csv` | Download clean emails (CSV) |
+| `GET` | `/api/v1/download/{id}/clean.xlsx` | Download clean emails (XLSX) |
+| `GET` | `/api/v1/download/{id}/excluded.csv` | Download excluded with reasons (CSV) |
+| `GET` | `/api/v1/download/{id}/excluded.xlsx` | Download excluded with reasons (XLSX) |
+| `GET` | `/api/v1/download/{id}/all.csv` | Download full report (CSV) |
+| `GET` | `/api/v1/download/{id}/all.xlsx` | Download full report (XLSX) |
+
+---
+
+## Running Tests
 
 ### Backend
-- Python 3.13+
-- FastAPI
-- Uvicorn
-- email-validator
-- dnspython
-- Pandas
-- OpenPyXL
 
-### Testing
-- Pytest (backend)
-- Vitest + React Testing Library (frontend)
+```powershell
+cd backend
+.\venv\Scripts\Activate.ps1
+pytest -v
+# 147 tests across unit and integration
+```
+
+With coverage:
+```powershell
+pytest --cov=app --cov-report=html
+```
+
+### Frontend
+
+```powershell
+cd frontend
+npm test          # watch mode
+npm test -- --run # single run (CI)
+# 23 tests
+```
 
 ---
 
@@ -44,257 +140,89 @@ MailClean Pro is a lightweight web application that allows users to:
 
 ```
 mail-validator/
-├── backend/              # Python FastAPI backend
+├── backend/
 │   ├── app/
-│   │   ├── api/         # REST API routes
-│   │   ├── services/    # Business logic and verification engine
-│   │   ├── schemas/     # Pydantic models
-│   │   ├── models/      # Data models
-│   │   ├── workers/     # Concurrency management
-│   │   ├── utils/       # Utilities
-│   │   └── data/        # Static data (disposable domains, etc.)
-│   ├── tests/           # Backend tests
-│   └── requirements.txt
+│   │   ├── api/v1/            # Route handlers (input, verification, download)
+│   │   ├── middleware/        # Security headers, request size limit
+│   │   ├── services/
+│   │   │   ├── verifier/      # syntax, dns_check, disposable, classifier, engine
+│   │   │   ├── file_parser.py
+│   │   │   ├── paste_parser.py
+│   │   │   ├── input_store.py
+│   │   │   ├── job_store.py
+│   │   │   └── download_generator.py
+│   │   ├── workers/           # verification_worker, cleanup_worker
+│   │   ├── schemas/           # Pydantic request/response models
+│   │   ├── data/              # disposable_domains.txt
+│   │   ├── config.py
+│   │   └── main.py
+│   └── tests/
+│       ├── integration/       # API endpoint tests
+│       └── unit/              # Service and parser unit tests
 │
-├── frontend/            # React frontend
-│   ├── src/
-│   │   ├── components/  # Reusable React components
-│   │   ├── pages/       # Page components
-│   │   ├── services/    # API client
-│   │   ├── hooks/       # Custom React hooks
-│   │   └── styles/      # Global styles
-│   └── package.json
-│
-├── data/                # Temporary data storage
-│   ├── uploads/         # Uploaded files (temporary)
-│   └── processed/       # Processing results (temporary)
-│
-└── docs/                # Additional documentation
+└── frontend/
+    └── src/
+        ├── components/
+        │   ├── ui/            # Button, Badge, Alert, Spinner, ErrorBoundary
+        │   ├── upload/        # FileUpload, PasteInput
+        │   ├── preview/       # DataPreview, ColumnSelector
+        │   ├── verification/  # ConfigPanel, ProgressTracker
+        │   ├── results/       # ResultsSummary, FilterPanel, ResultsTable
+        │   └── download/      # DownloadPanel
+        ├── hooks/             # useVerification
+        ├── pages/             # MainWorkflow
+        ├── services/          # api.js (axios client)
+        └── tests/
 ```
 
 ---
 
-## Installation and Setup
+## Architecture Decisions
 
-### Prerequisites
-
-- **Python 3.13+**
-- **Node.js 18+**
-- **npm 9+**
-- **Git**
-
-### Backend Setup
-
-1. Navigate to the backend directory:
-   ```bash
-   cd backend
-   ```
-
-2. Create a virtual environment:
-   ```bash
-   python -m venv venv
-   ```
-
-3. Activate the virtual environment:
-   - **Windows**: `venv\Scripts\activate`
-   - **macOS/Linux**: `source venv/bin/activate`
-
-4. Install dependencies:
-   ```bash
-   pip install -r requirements.txt
-   ```
-
-5. Create a `.env` file from the template:
-   ```bash
-   cp ../.env.example .env
-   ```
-
-6. Run the backend server:
-   ```bash
-   uvicorn app.main:app --reload
-   ```
-
-   The backend will be available at: **http://localhost:8000**
-
-### Frontend Setup
-
-1. Navigate to the frontend directory:
-   ```bash
-   cd frontend
-   ```
-
-2. Install dependencies:
-   ```bash
-   npm install
-   ```
-
-3. Run the development server:
-   ```bash
-   npm run dev
-   ```
-
-   The frontend will be available at: **http://localhost:5173**
+| Decision | Choice | Reason |
+|----------|--------|--------|
+| Storage | In-memory only | No database required; 60-min TTL suits one-time batch jobs |
+| Concurrency | `ThreadPoolExecutor` (max 20) | Bounded — prevents DNS resolver flooding |
+| Verification | Independent engine | No Reacher dependency; full control over classification logic |
+| State (frontend) | Local React state + custom hook | No Redux needed for a single-workflow app |
+| Download | Direct URL (`window.open`) | Browser handles `Content-Disposition` natively; no blob management needed |
 
 ---
 
-## Running Tests
+## Security
 
-### Backend Tests
-
-```bash
-cd backend
-pytest
-```
-
-Run with coverage:
-```bash
-pytest --cov=app --cov-report=html
-```
-
-### Frontend Tests
-
-```bash
-cd frontend
-npm test
-```
-
-Run with UI:
-```bash
-npm run test:ui
-```
+- **No login/auth** — the application is designed for private/internal use
+- **Input validation** — file extension + MIME type, 10 MB size limit, 50 000 row cap
+- **Request size limit** — 11 MB hard ceiling before body is read
+- **Security headers** on every response: `X-Content-Type-Options`, `X-Frame-Options`, `X-XSS-Protection`, `Referrer-Policy`, `Cache-Control: no-store` on API routes
+- **No CAPTCHA bypass, no proxy rotation, no fingerprint spoofing**
+- **Honest User-Agent** for DNS probes
+- **Temp files** named with `tempfile.NamedTemporaryFile` (no path traversal)
+- **Secrets** in `.env`, never in code
 
 ---
 
-## API Documentation
+## Limitations
 
-Once the backend is running, you can access:
-
-- **Swagger UI**: http://localhost:8000/api/docs
-- **ReDoc**: http://localhost:8000/api/redoc
-- **Health Check**: http://localhost:8000/health
+- **DNS accuracy** — MX records prove a domain can receive mail; they don't prove an individual mailbox exists
+- **SMTP probing** — disabled by default; many providers block or lie in SMTP responses
+- **Disposable list** — 25 hand-curated domains; expand `app/data/disposable_domains.txt` with community lists as needed
+- **No persistence** — restarting the server loses all in-progress jobs
+- **Single-node only** — in-memory stores are not shared across multiple processes
 
 ---
 
 ## Development Status
 
-### ✅ Phase 1 — Project Foundation (COMPLETE)
+| Phase | Status | Description |
+|-------|--------|-------------|
+| 1 | ✅ Complete | Project foundation, FastAPI + React scaffolding |
+| 2 | ✅ Complete | Frontend UI (23 components, design system) |
+| 3 | ✅ Complete | Input processing (CSV/XLSX parser, paste parser, preview API) |
+| 4 | ✅ Complete | Frontend ↔ backend integration (axios client, live upload/preview) |
+| 5 | ✅ Complete | Email verification engine (syntax, DNS, MX, disposable, classifier) |
+| 6 | ✅ Complete | Live verification frontend (useVerification hook, real progress polling) |
+| 7 | ✅ Complete | Download & export (CSV/XLSX for clean, excluded, all) |
+| 8 | ✅ Complete | Error boundaries, security hardening, background cleanup |
 
-- FastAPI backend with health endpoint
-- React + Vite + Tailwind CSS frontend
-- Testing frameworks configured
-- Environment variable loading
-- Logging configured
-- Project documentation
-
-### ✅ Phase 2 — Frontend UI Foundation (COMPLETE)
-
-- 23 React components: Button, Badge, Alert, Spinner, Input, FileUpload, PasteInput, DataPreview, ColumnSelector, ConfigPanel, ProgressTracker, ResultsSummary, FilterPanel, ResultsTable, DownloadPanel
-- MainWorkflow 5-step state machine (INPUT → PREVIEW → CONFIG → PROCESSING → RESULTS)
-- Design system: navy header, 6 email status colors, responsive layouts
-- 20/20 frontend tests passing
-
-### ✅ Phase 3 — Input and File Processing (COMPLETE)
-
-- `POST /api/v1/input/upload`: CSV/XLSX upload, MIME validation, 10 MB limit
-- `POST /api/v1/input/paste`: parse pasted emails (newline/comma/semicolon), deduplicate
-- `GET /api/v1/input/{id}/preview`: structured preview with column metadata
-- `DELETE /api/v1/input/{id}`: explicit cleanup
-- Email column auto-detection: 4-tier priority (name > correo > contact > value-based)
-- In-memory input store with UUID keys and 60 min expiry
-- Temporary file lifecycle management
-- 53/53 backend tests passing (45 new tests added)
-
-### ✅ Phase 5 — Email Verification Engine (COMPLETE)
-
-- Verification modules: syntax (RFC 5321/5322), DNS A/AAAA, MX records, disposable domain detection
-- Classification engine: priority-ordered decision tree (invalid → duplicate → disposable → no-MX → timeout → risky → valid)
-- Job store: in-memory state machine with 60-min TTL
-- Verification worker: bounded ThreadPoolExecutor (max 20 workers), rate limiting, cancellation support
-- API endpoints: POST /start, GET /progress, GET /results, POST /cancel
-- 102/102 backend tests passing (49 new tests added)
-
-### ✅ Phase 6 — Frontend Live Verification (COMPLETE)
-
-- useVerification custom hook: manages job lifecycle, 1s polling, auto-transitions to results
-- MainWorkflow.jsx: replaced simulation with live API calls
-  - Real progress bar with accurate counts
-  - Real results table with per-email status + reason
-  - Error handling for job failures
-- 20/20 frontend tests passing
-- Full end-to-end flow working: upload → preview → config → verify → results
-
-### 🔜 Phase 7 — Download & Export (Next)
-
-- Download API: POST /api/v1/download/prepare → GET /download/{token}/clean.csv
-- Support CSV and XLSX output formats
-- Split downloads: clean (valid + duplicates), excluded (invalid + disposable), all
-- Frontend: wire DownloadPanel to real download endpoints
-
----
-
-## Environment Variables
-
-See `.env.example` for a complete list of configurable environment variables.
-
-Key settings:
-
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `MAX_FILE_SIZE_MB` | Maximum upload file size | 10 MB |
-| `MAX_RECORDS` | Maximum number of email records | 50,000 |
-| `MAX_WORKERS` | ThreadPoolExecutor max workers | 20 |
-| `DNS_TIMEOUT` | DNS lookup timeout (seconds) | 5 |
-| `ENABLE_SMTP_CHECK` | Enable optional SMTP verification | False |
-
----
-
-## Important Notes
-
-### Security and Privacy
-
-- Email lists are **temporary** and **not stored permanently**
-- No user authentication or database in the initial version
-- Temporary files are cleaned up after job expiration
-- File size and record limits are enforced
-- No email lists are logged in full
-
-### Verification Limitations
-
-- **DNS/MX checks do not prove mailbox existence**
-- Catch-all domains make verification inconclusive
-- Some providers block SMTP verification
-- Disposable domain lists require periodic updates
-- Classify uncertain results as Unknown or Risky, not Valid
-
-### Concurrency
-
-- Uses bounded ThreadPoolExecutor for safe concurrency
-- Max workers configurable via `MAX_WORKERS`
-- DNS timeouts prevent blocking on slow resolvers
-- Job state is in-memory and not durable across restarts
-
----
-
-## Contributing
-
-This is a proprietary project developed by Mavrix Technologies.
-
-For issues or feature requests, contact the development team.
-
----
-
-## License
-
-© 2026 Mavrix Technologies. All rights reserved.
-
----
-
-## Support
-
-For questions or support, contact:  
-**Mavrix Technologies**
-
----
-
-**Version**: 0.1.0  
-**Last Updated**: December 3, 2026
+**Current test counts:** 147 backend · 23 frontend · 170 total — all passing.
