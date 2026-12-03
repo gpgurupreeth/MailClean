@@ -13,6 +13,7 @@ import { useState, useRef, useCallback } from 'react';
 import { startVerification, getJobProgress, getJobResults, cancelJob } from '../services/api.js';
 
 const POLL_INTERVAL_MS = 1000; // 1 second
+const MAX_POLL_FAILURES = 3;   // tolerate 3 consecutive network errors before giving up
 
 const INITIAL_PROGRESS = {
   status: 'idle',    // idle | running | completed | failed | cancelled
@@ -40,9 +41,12 @@ export function useVerification() {
 
   const _startPolling = useCallback((jobId) => {
     _stopPolling();
+    let consecutiveFailures = 0;
+
     intervalRef.current = setInterval(async () => {
       try {
         const prog = await getJobProgress(jobId);
+        consecutiveFailures = 0; // reset on success
 
         setProgress({
           status:    prog.status,
@@ -54,7 +58,6 @@ export function useVerification() {
 
         if (prog.status === 'completed') {
           _stopPolling();
-          // Fetch full results
           try {
             const data = await getJobResults(jobId);
             setResults(data.results || []);
@@ -68,8 +71,12 @@ export function useVerification() {
           _stopPolling();
         }
       } catch (pollErr) {
-        _stopPolling();
-        setError(pollErr.message || 'Lost connection to server');
+        consecutiveFailures += 1;
+        if (consecutiveFailures >= MAX_POLL_FAILURES) {
+          _stopPolling();
+          setError('Lost connection to server after several retries. Please check the backend.');
+        }
+        // Otherwise silently retry on the next tick
       }
     }, POLL_INTERVAL_MS);
   }, [_stopPolling]);

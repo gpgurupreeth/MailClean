@@ -92,9 +92,9 @@ def _verify_batch(
 
             # Update progress every 10 records or at the end
             if idx % 10 == 0 or idx == len(emails):
-                update_job_progress(job_id, idx, counts)
+                update_job_progress(job_id, idx, dict(counts))
 
-            # Rate limiting: sleep between requests (if configured)
+            # Rate limiting: sleep between requests (if configured and DNS enabled)
             if settings.REQUEST_DELAY > 0 and check_dns:
                 time.sleep(settings.REQUEST_DELAY)
 

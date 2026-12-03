@@ -20,25 +20,43 @@ const apiClient = axios.create({
 apiClient.interceptors.response.use(
   (response) => response,
   (error) => {
-    // Normalize error structure
-    const errorResponse = {
-      message: 'An unexpected error occurred',
-      status: error.response?.status,
-      data: error.response?.data,
+    const status = error.response?.status;
+
+    // Status-specific human-readable messages
+    const STATUS_MESSAGES = {
+      400: 'Bad request — please check your input.',
+      404: 'The requested resource was not found.',
+      409: 'Action not permitted in the current state.',
+      413: 'File is too large. Maximum upload size is 10 MB.',
+      422: null, // Let the detail field speak for itself
+      429: 'Too many requests — please wait a moment before trying again.',
+      500: 'Server error — please try again in a few seconds.',
+      503: 'Service temporarily unavailable — please try again shortly.',
     };
 
+    let message = 'An unexpected error occurred';
+
     if (error.response) {
-      // Server responded with error status
-      errorResponse.message = error.response.data?.detail || error.response.data?.message || error.message;
+      // Server responded with an error status
+      const serverDetail =
+        error.response.data?.detail ||
+        error.response.data?.message ||
+        error.message;
+      message = STATUS_MESSAGES[status] ?? serverDetail ?? message;
+      // For 422, use the server's detail since it carries field-level context
+      if (status === 422) message = serverDetail;
     } else if (error.request) {
-      // Request made but no response
-      errorResponse.message = 'No response from server. Please check your connection.';
+      // Request made but no response received
+      message = 'No response from server. Please check that the backend is running.';
     } else {
-      // Request setup error
-      errorResponse.message = error.message;
+      message = error.message;
     }
 
-    return Promise.reject(errorResponse);
+    return Promise.reject({
+      message,
+      status,
+      data: error.response?.data,
+    });
   }
 );
 
