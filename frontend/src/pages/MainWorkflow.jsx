@@ -301,14 +301,11 @@ export default function MainWorkflow() {
                   <p className="text-2xl font-black text-gray-900">{columns.length}</p>
                 </div>
               </div>
-              {/* Issues hint */}
-              {previewData.some(row => {
-                const val = row[selectedColumn] || '';
-                return val && !val.includes('@');
-              }) && (
-                <div className="bg-blue-50 border border-blue-200 rounded-lg px-4 py-3 text-xs text-blue-800 max-w-xs">
-                  <p className="font-semibold mb-1">ℹ Found Issues</p>
-                  <p>Some rows may have invalid email format</p>
+              {/* Email column confidence note — only shown when no column was auto-detected */}
+              {!selectedColumn && (
+                <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 text-xs text-amber-800 max-w-xs">
+                  <p className="font-semibold mb-1">⚠ Select Email Column</p>
+                  <p>No email column was auto-detected. Please select the correct column below.</p>
                 </div>
               )}
             </div>
