@@ -47,11 +47,12 @@ class TestUploadEndpoint:
         assert body["total_rows"] >= 2
 
     def test_upload_csv_blank_rows(self):
-        """Should ignore blank rows and count only data rows."""
+        """Blank rows are preserved — they are real records (counted as invalid in verification)."""
         response = upload_csv("email\nalice@test.com\n\n\nbob@test.com")
         assert response.status_code == 201
         body = response.json()
-        assert body["total_rows"] == 2
+        # 4 data rows: alice, blank, blank, bob
+        assert body["total_rows"] == 4
 
     def test_upload_unsupported_extension(self):
         """Should reject non-CSV, non-XLSX files."""

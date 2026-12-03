@@ -7,6 +7,17 @@ from fastapi.testclient import TestClient
 from app.main import app
 
 
+@pytest.fixture(autouse=True, scope="session")
+def reload_disposable_domains():
+    """
+    Force the disposable domain cache to reload once per session.
+    This is needed because the module-level cache is populated on first use
+    and must reflect the current contents of disposable_domains.txt.
+    """
+    from app.services.verifier.disposable import reload_domains
+    reload_domains()
+
+
 @pytest.fixture(scope="module")
 def client():
     """

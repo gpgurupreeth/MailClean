@@ -468,7 +468,7 @@ export default function MainWorkflow() {
       {step === STEPS.RESULTS && (
         <ResultsPage
           counts={verification.progress.counts}
-          total={totalRows}
+          total={verification.progress.total}
           results={filteredResults}
           allResults={verification.results}
           filter={filter}

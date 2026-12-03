@@ -153,29 +153,39 @@ def parse_csv(content: bytes, filename: str = "upload.csv") -> Dict[str, Any]:
         delimiter = ","  # safe fallback
 
     reader = csv.reader(io.StringIO(text), delimiter=delimiter)
-    all_rows: List[List[str]] = [row for row in reader if any(cell.strip() for cell in row)]
+    # Read ALL rows, including blank ones — blank rows are real input records
+    # and must be counted in total_rows so that sum(counts) == total_rows holds.
+    all_rows: List[List[str]] = list(reader)
 
-    if not all_rows:
+    # Strip completely empty lines (zero tokens or all-whitespace) ONLY for the
+    # purpose of detecting headers and width.  We keep them in the data.
+    non_blank_rows: List[List[str]] = [
+        row for row in all_rows if any(cell.strip() for cell in row)
+    ]
+
+    if not non_blank_rows:
         raise ValueError("CSV file contains no data rows")
 
-    # Heuristic header detection:
-    # If ANY cell in the first row matches an email-like pattern, it's probably data, not a header.
-    # Otherwise treat the first row as a header when the file has more than one row.
-    first_row = all_rows[0]
+    # Heuristic header detection uses non-blank rows only
+    first_row = non_blank_rows[0]
     first_row_has_email_values = any(_EMAIL_LOOKALIKE.match(cell.strip()) for cell in first_row)
-    has_headers = not first_row_has_email_values and len(all_rows) > 1
+    has_headers = not first_row_has_email_values and len(non_blank_rows) > 1
 
     if has_headers:
-        raw_headers = all_rows[0]
-        # Deduplicate blank column names
+        raw_headers = non_blank_rows[0]
         headers = []
         for i, h in enumerate(raw_headers):
             name = h.strip() or f"Column_{i + 1}"
             headers.append(name)
-        data_rows_raw = all_rows[1:]
+        # Data rows = everything after the header row in the full (including blank) list.
+        # We find the header row by its position in all_rows.
+        header_line = non_blank_rows[0]
+        header_idx = next(
+            i for i, row in enumerate(all_rows) if row == header_line
+        )
+        data_rows_raw = all_rows[header_idx + 1:]
     else:
-        # Generate Column_1, Column_2, ... from the width of the first row
-        width = len(all_rows[0])
+        width = len(non_blank_rows[0])
         headers = [f"Column_{i + 1}" for i in range(width)]
         data_rows_raw = all_rows
 
@@ -186,7 +196,8 @@ def parse_csv(content: bytes, filename: str = "upload.csv") -> Dict[str, Any]:
         )
         data_rows_raw = data_rows_raw[: settings.MAX_RECORDS]
 
-    # Pad short rows; truncate long rows to match header width
+    # Build dicts. Blank rows ([] or all-empty cells) are preserved as
+    # all-empty-string dicts so they are counted as invalid by the worker.
     n = len(headers)
     rows: List[Dict[str, str]] = []
     for raw in data_rows_raw:

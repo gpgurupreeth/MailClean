@@ -1,10 +1,17 @@
 # Disposable email domains
-# Source: Common temporary email providers
+# Source: Common known temporary/throwaway email providers
 # Last updated: 2026-12-03
+#
+# Rules for this list:
+#   - Only include domains that are genuinely disposable email services.
+#   - Do NOT include example.com / example.org / test.com or any RFC 2606
+#     reserved domains — those are legitimate test/documentation domains,
+#     not disposable email providers.
 
-# Popular temporary email services
+# High-volume throwaway services
 mailinator.com
 guerrillamail.com
+guerrillamailblock.com
 10minutemail.com
 temp-mail.org
 throwaway.email
@@ -13,22 +20,12 @@ yopmail.com
 fakeinbox.com
 getnada.com
 trashmail.com
-
-# Other known disposable services
 tempmail.net
 dispostable.com
 spamgourmet.com
 mintemail.com
 sharklasers.com
-guerrillamailblock.com
 pokemail.net
 spam4.me
 mvrht.com
 tmpeml.info
-
-# Catch-all domains often used for testing
-example.com
-example.org
-example.net
-test.com
-localhost.com

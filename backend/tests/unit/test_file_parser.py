@@ -105,12 +105,15 @@ class TestParseCSV:
         assert result["total_rows"] == 3 or result["total_rows"] == 2  # depends on sniffer
 
     def test_parse_csv_with_blank_rows(self):
-        """Should skip fully blank rows."""
+        """Blank rows are preserved as empty-string records so the count invariant holds."""
         content = b"email\nalice@test.com\n\n\nbob@test.com"
         result = parse_csv(content)
-
-        assert result["total_rows"] == 2
-        assert len(result["rows"]) == 2
+        # 4 data rows: alice, blank, blank, bob
+        assert result["total_rows"] == 4
+        assert len(result["rows"]) == 4
+        # Blank rows produce empty-string values
+        blank_rows = [r for r in result["rows"] if not r.get("email")]
+        assert len(blank_rows) == 2
 
     def test_parse_csv_with_semicolon_delimiter(self):
         """Should detect semicolon delimiter."""

@@ -21,13 +21,17 @@ class StartVerificationRequest(BaseModel):
 
 
 class StatusCounts(BaseModel):
-    """Counts for each email classification."""
+    """Counts for each email classification. Must sum to the job's input_total."""
     valid: int = 0
     invalid: int = 0
     duplicate: int = 0
     disposable: int = 0
     unknown: int = 0
     risky: int = 0
+
+    @property
+    def total(self) -> int:
+        return self.valid + self.invalid + self.duplicate + self.disposable + self.unknown + self.risky
 
 
 class JobProgressResponse(BaseModel):

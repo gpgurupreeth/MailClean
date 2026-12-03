@@ -50,6 +50,13 @@ def ensure_loaded():
         _LOADED = True
 
 
+def reload_domains():
+    """Force a reload of the disposable domains file (used after file changes)."""
+    global _DISPOSABLE_DOMAINS, _LOADED
+    _LOADED = False
+    ensure_loaded()
+
+
 def is_disposable(domain: str) -> Tuple[bool, str]:
     """
     Check if a domain is a known disposable email provider.

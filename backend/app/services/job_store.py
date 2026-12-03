@@ -2,6 +2,9 @@
 In-memory job store for verification jobs.
 
 Tracks job status (running, completed, failed, cancelled), progress, and results.
+
+Invariant: counts.valid + counts.invalid + counts.duplicate + counts.disposable
+           + counts.unknown + counts.risky + counts.unclassified == total (input rows)
 """
 import logging
 import uuid
@@ -17,6 +20,14 @@ logger = logging.getLogger(__name__)
 _store: Dict[str, "Job"] = {}
 _store_lock = Lock()
 
+# All recognised classification statuses.
+ALL_STATUSES = ("valid", "invalid", "duplicate", "disposable", "unknown", "risky")
+
+
+def _zero_counts() -> Dict[str, int]:
+    """Return a fresh counts dict with every status initialised to zero."""
+    return {s: 0 for s in ALL_STATUSES}
+
 
 @dataclass
 class Job:
@@ -24,11 +35,12 @@ class Job:
     job_id: str
     input_id: str
     status: str = "idle"  # idle | running | completed | failed | cancelled
-    total: int = 0
+    # input_total: the number of rows in the original uploaded file/paste,
+    #   including rows whose email cell was blank (they will be counted as invalid).
+    # processed: how many of those rows have been classified so far.
+    input_total: int = 0
     processed: int = 0
-    counts: Dict[str, int] = field(default_factory=lambda: {
-        "valid": 0, "invalid": 0, "duplicate": 0, "disposable": 0, "unknown": 0, "risky": 0
-    })
+    counts: Dict[str, int] = field(default_factory=_zero_counts)
     results: List[Dict[str, Any]] = field(default_factory=list)
     started_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
@@ -36,11 +48,19 @@ class Job:
     created_at: datetime = field(default_factory=datetime.utcnow)
     expires_at: datetime = field(default_factory=lambda: datetime.utcnow() + timedelta(minutes=settings.JOB_EXPIRATION_MINUTES))
 
+    # ── derived convenience property ──────────────────────────────────────────
+    @property
+    def total(self) -> int:
+        """Alias kept for API response compatibility."""
+        return self.input_total
+
+    def counts_sum(self) -> int:
+        """Return the sum of all classified rows."""
+        return sum(self.counts.values())
+
 
 def create_job(input_id: str) -> str:
-    """
-    Create a new job and return its job_id.
-    """
+    """Create a new job and return its job_id."""
     _cleanup_expired()
 
     job_id = str(uuid.uuid4())
@@ -54,11 +74,7 @@ def create_job(input_id: str) -> str:
 
 
 def get_job(job_id: str) -> Optional[Job]:
-    """
-    Retrieve a job by ID.
-
-    Returns None if not found or expired.
-    """
+    """Retrieve a job by ID. Returns None if not found or expired."""
     _cleanup_expired()
 
     with _store_lock:
@@ -66,35 +82,51 @@ def get_job(job_id: str) -> Optional[Job]:
 
 
 def update_job_progress(job_id: str, processed: int, counts: Dict[str, int]) -> None:
-    """
-    Update the progress and counts for a running job.
-    """
+    """Update the progress and counts for a running job."""
     with _store_lock:
         job = _store.get(job_id)
         if job:
             job.processed = processed
-            job.counts = counts
+            job.counts = dict(counts)  # defensive copy
 
 
-def complete_job(job_id: str, results: List[Dict[str, Any]], counts: Dict[str, int]) -> None:
+def complete_job(
+    job_id: str,
+    results: List[Dict[str, Any]],
+    counts: Dict[str, int],
+    input_total: int,
+) -> None:
     """
     Mark a job as completed and store final results.
+
+    Args:
+        results:     Per-row result dicts.
+        counts:      Category counts — must sum to input_total.
+        input_total: Original input row count (denominator for all percentages).
     """
     with _store_lock:
         job = _store.get(job_id)
         if job:
+            counts_sum = sum(counts.values())
+            if counts_sum != input_total:
+                logger.error(
+                    "Job %s count mismatch: sum(counts)=%d != input_total=%d",
+                    job_id, counts_sum, input_total,
+                )
             job.status = "completed"
-            job.processed = job.total
+            job.input_total = input_total
+            job.processed = input_total
             job.results = results
-            job.counts = counts
+            job.counts = dict(counts)
             job.completed_at = datetime.utcnow()
-            logger.info("Job %s completed with %d results", job_id, len(results))
+            logger.info(
+                "Job %s completed: %d results, counts sum=%d, input_total=%d",
+                job_id, len(results), counts_sum, input_total,
+            )
 
 
 def fail_job(job_id: str, error: str) -> None:
-    """
-    Mark a job as failed with an error message.
-    """
+    """Mark a job as failed with an error message."""
     with _store_lock:
         job = _store.get(job_id)
         if job:
@@ -105,11 +137,7 @@ def fail_job(job_id: str, error: str) -> None:
 
 
 def cancel_job(job_id: str) -> bool:
-    """
-    Mark a job as cancelled.
-
-    Returns True if the job was found and cancelled.
-    """
+    """Mark a job as cancelled. Returns True if cancelled."""
     with _store_lock:
         job = _store.get(job_id)
         if job and job.status == "running":
@@ -120,23 +148,24 @@ def cancel_job(job_id: str) -> bool:
         return False
 
 
-def start_job(job_id: str, total: int) -> None:
+def start_job(job_id: str, input_total: int) -> None:
     """
     Mark a job as started/running.
+
+    Args:
+        input_total: Total number of input rows — the true denominator for percentages.
     """
     with _store_lock:
         job = _store.get(job_id)
         if job:
             job.status = "running"
-            job.total = total
+            job.input_total = input_total
             job.started_at = datetime.utcnow()
-            logger.info("Job %s started with %d emails to verify", job_id, total)
+            logger.info("Job %s started with %d input rows", job_id, input_total)
 
 
 def _cleanup_expired() -> None:
-    """
-    Remove expired jobs from the store.
-    """
+    """Remove expired jobs from the store."""
     now = datetime.utcnow()
     expired_ids = []
 

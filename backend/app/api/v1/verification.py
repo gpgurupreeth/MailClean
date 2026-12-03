@@ -76,7 +76,7 @@ async def start_job(request: StartVerificationRequest):
 
     logger.info("Started job %s for input %s", job_id, request.input_id)
 
-    # Return initial progress response
+    # Return initial progress response — total comes from the parsed row count
     return JobProgressResponse(
         job_id=job_id,
         status="running",
@@ -107,7 +107,7 @@ async def get_progress(job_id: str):
     return JobProgressResponse(
         job_id=job.job_id,
         status=job.status,
-        total=job.total,
+        total=job.input_total,     # authoritative denominator
         processed=job.processed,
         counts=StatusCounts(**{
             k: job.counts.get(k, 0)
@@ -157,7 +157,7 @@ async def get_results(job_id: str):
 
     return JobResultsResponse(
         job_id=job.job_id,
-        total=job.total,
+        total=job.input_total,     # authoritative denominator for percentages
         counts=StatusCounts(**{
             k: job.counts.get(k, 0)
             for k in ["valid", "invalid", "duplicate", "disposable", "unknown", "risky"]
