@@ -1,18 +1,16 @@
-# MailClean Pro - Frontend Development Server
-# =============================================
-# Starts the React + Vite frontend in development mode
+# MailClean Pro — Start frontend dev server
 
-Write-Host "===============================================" -ForegroundColor Cyan
-Write-Host " MailClean Pro - Frontend Server" -ForegroundColor White
-Write-Host " Mavrix Technologies" -ForegroundColor Gray
-Write-Host "===============================================" -ForegroundColor Cyan
+Set-Location "$PSScriptRoot\frontend"
+
+if (-not (Test-Path ".\node_modules")) {
+    Write-Host "Installing dependencies..." -ForegroundColor Yellow
+    npm install
+}
+
+Write-Host ""
+Write-Host "Starting MailClean Pro frontend..." -ForegroundColor Cyan
+Write-Host ""
+Write-Host "  App:   http://localhost:5173" -ForegroundColor Green
 Write-Host ""
 
-# Navigate to frontend directory
-Set-Location frontend
-
-# Start Vite development server
-Write-Host "Starting Vite development server on http://localhost:5173" -ForegroundColor Green
-Write-Host "Press Ctrl+C to stop the server" -ForegroundColor Gray
-Write-Host ""
 npm run dev

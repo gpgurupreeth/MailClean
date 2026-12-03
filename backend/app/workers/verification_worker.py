@@ -123,7 +123,11 @@ def start_verification_job(
     # Retrieve input data
     input_data = get_input(input_id)
     if not input_data:
-        fail_job(job_id, f"Input '{input_id}' not found or expired")
+        fail_job(
+            job_id,
+            f"Input '{input_id}' not found — the server may have restarted. "
+            "Please re-upload your file and start a new verification."
+        )
         return
 
     parsed = input_data["parsed_data"]

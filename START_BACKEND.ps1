@@ -1,25 +1,35 @@
-# MailClean Pro - Backend Development Server
-# ===========================================
-# Starts the FastAPI backend in development mode
+# MailClean Pro — Start backend server
+# 
+# Uses --reload for development (auto-restarts on code changes).
+# WARNING: --reload wipes in-memory state on every file save.
+# If you are actively verifying a file, do not save backend files mid-run,
+# or use the production start command below instead.
+#
+# Development (auto-reload, state lost on file save):
+#   uvicorn app.main:app --reload --port 8000
+#
+# Stable (no reload, state persists across requests):
+#   uvicorn app.main:app --port 8000
 
-Write-Host "===============================================" -ForegroundColor Cyan
-Write-Host " MailClean Pro - Backend Server" -ForegroundColor White
-Write-Host " Mavrix Technologies" -ForegroundColor Gray
-Write-Host "===============================================" -ForegroundColor Cyan
+Set-Location "$PSScriptRoot\backend"
+
+if (-not (Test-Path ".\venv\Scripts\Activate.ps1")) {
+    Write-Error "Virtual environment not found. Run: python -m venv venv && pip install -r requirements.txt"
+    exit 1
+}
+
+. .\venv\Scripts\Activate.ps1
+
+Write-Host ""
+Write-Host "Starting MailClean Pro backend..." -ForegroundColor Cyan
+Write-Host ""
+Write-Host "  API:   http://localhost:8000" -ForegroundColor Green
+Write-Host "  Docs:  http://localhost:8000/api/docs" -ForegroundColor Green
+Write-Host "  Mode:  stable (no --reload)" -ForegroundColor Yellow
+Write-Host ""
+Write-Host "  To use auto-reload instead:" -ForegroundColor Gray
+Write-Host "    uvicorn app.main:app --reload --port 8000" -ForegroundColor Gray
+Write-Host "  Note: --reload clears uploaded files from memory on every code save." -ForegroundColor Gray
 Write-Host ""
 
-# Navigate to backend directory
-Set-Location backend
-
-# Activate virtual environment
-Write-Host "Activating virtual environment..." -ForegroundColor Yellow
-.\venv\Scripts\Activate.ps1
-
-# Set environment
-$env:PYTHONPATH = "."
-
-# Start Uvicorn server
-Write-Host "Starting FastAPI server on http://localhost:8000" -ForegroundColor Green
-Write-Host "Press Ctrl+C to stop the server" -ForegroundColor Gray
-Write-Host ""
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+uvicorn app.main:app --port 8000

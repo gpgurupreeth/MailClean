@@ -44,7 +44,11 @@ async def start_job(request: StartVerificationRequest):
     if not input_data:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Input '{request.input_id}' not found or has expired",
+            detail=(
+                f"Input '{request.input_id}' not found. "
+                "This usually means the server was restarted after upload — "
+                "please re-upload your file and try again."
+            ),
         )
 
     # Validate email column

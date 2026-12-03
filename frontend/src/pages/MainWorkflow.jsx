@@ -128,7 +128,10 @@ export default function MainWorkflow() {
   const handleStartVerification = async () => {
     setStep(STEPS.PROCESSING);
 
-    // Start verification job via hook
+    // Start verification job via hook.
+    // If the backend restarted since upload (in-memory store was wiped),
+    // verification.start() will catch the 404 and set verification.error,
+    // which the PROCESSING step renders with a "go back" option.
     await verification.start(inputId, {
       emailColumn: selectedColumn,
       checkDns: config.checkDns,
@@ -338,15 +341,27 @@ export default function MainWorkflow() {
           </div>
 
           {verification.error && (
-            <Alert type="error" dismissible onDismiss={() => verification.reset()}>
-              {verification.error}
-            </Alert>
+            <div className="space-y-3">
+              <Alert type="error">
+                {verification.error}
+              </Alert>
+              <div className="flex gap-3">
+                <Button variant="outline" onClick={() => { verification.reset(); setStep(STEPS.CONFIG); }}>
+                  Back to Config
+                </Button>
+                <Button variant="primary" onClick={handleReset}>
+                  Start Over
+                </Button>
+              </div>
+            </div>
           )}
 
-          <ProgressTracker
-            progress={verification.progress}
-            onCancel={handleCancelVerification}
-          />
+          {!verification.error && (
+            <ProgressTracker
+              progress={verification.progress}
+              onCancel={handleCancelVerification}
+            />
+          )}
         </div>
       )}
 
