@@ -151,9 +151,17 @@ export default function MainWorkflow() {
 
   // ==================== STEP 5: DOWNLOAD / RESET ====================
 
-  const handleDownload = (_type, _format) => {
-    // Phase 7+ will implement real download API
-    alert('Download will be available in Phase 7.');
+  const handleDownload = (type, format) => {
+    const jobId = verification.progress.jobId;
+    if (!jobId) return;
+
+    // Build download URL
+    const baseUrl = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+    const url = `${baseUrl}/api/v1/download/${jobId}/${type}.${format}`;
+
+    // Trigger download by opening URL in new window
+    // Browser will auto-download because of Content-Disposition header
+    window.open(url, '_blank');
   };
 
   const handleReset = () => {
@@ -365,7 +373,7 @@ export default function MainWorkflow() {
           </div>
 
           <DownloadPanel
-            jobId={inputId}
+            jobId={verification.progress.jobId}
             counts={verification.progress.counts}
             onDownload={handleDownload}
             onReset={handleReset}
