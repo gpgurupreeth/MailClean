@@ -1,10 +1,11 @@
 /**
  * MainWorkflow — Single-page email verification workflow.
- * Phase 2 version: Uses clearly labelled mock data to demonstrate the complete flow.
- * No real API calls yet — backend integration happens in Phase 9.
+ * Phase 4: Connected to live backend API endpoints.
+ *
+ * Steps: INPUT → PREVIEW → CONFIG → PROCESSING → RESULTS
  */
 
-import React, { useState } from 'react';
+import React, { useState, useCallback } from 'react';
 import FileUpload from '../components/upload/FileUpload.jsx';
 import PasteInput from '../components/upload/PasteInput.jsx';
 import DataPreview from '../components/preview/DataPreview.jsx';
@@ -17,44 +18,16 @@ import ResultsTable from '../components/results/ResultsTable.jsx';
 import DownloadPanel from '../components/download/DownloadPanel.jsx';
 import Button from '../components/ui/Button.jsx';
 import Alert from '../components/ui/Alert.jsx';
-
-// MOCK DATA — Clearly labelled for Phase 2
-const MOCK_PREVIEW_DATA = [
-  { name: 'Alice',   email: 'alice@company.com',    phone: '555-0001' },
-  { name: 'Bob',     email: 'bob@example.org',      phone: '555-0002' },
-  { name: 'Charlie', email: 'charlie@test.com',     phone: '555-0003' },
-  { name: 'Diana',   email: 'invalid-email',        phone: '555-0004' },
-  { name: 'Eve',     email: 'eve@mailinator.com',   phone: '555-0005' },
-  { name: 'Frank',   email: 'alice@company.com',    phone: '555-0006' }, // Duplicate
-  { name: 'Grace',   email: 'grace@domain.com',     phone: '555-0007' },
-];
-
-const MOCK_RESULTS = [
-  { email: 'alice@company.com',    status: 'valid',      reason: 'Syntax valid, DNS ok, MX record found' },
-  { email: 'bob@example.org',      status: 'valid',      reason: 'Syntax valid, DNS ok, MX record found' },
-  { email: 'charlie@test.com',     status: 'unknown',    reason: 'DNS lookup timeout' },
-  { email: 'invalid-email',        status: 'invalid',    reason: 'Invalid email format' },
-  { email: 'eve@mailinator.com',   status: 'disposable', reason: 'Known disposable domain' },
-  { email: 'alice@company.com',    status: 'duplicate',  reason: 'Duplicate of earlier record' },
-  { email: 'grace@domain.com',     status: 'risky',      reason: 'Catch-all domain detected' },
-];
-
-const MOCK_COUNTS = {
-  valid:      2,
-  invalid:    1,
-  duplicate:  1,
-  disposable: 1,
-  unknown:    1,
-  risky:      1,
-};
+import Spinner from '../components/ui/Spinner.jsx';
+import { uploadFile, pasteEmails, getPreview } from '../services/api.js';
 
 // Workflow steps
 const STEPS = {
-  INPUT:        'input',
-  PREVIEW:      'preview',
-  CONFIG:       'config',
-  PROCESSING:   'processing',
-  RESULTS:      'results',
+  INPUT:      'input',
+  PREVIEW:    'preview',
+  CONFIG:     'config',
+  PROCESSING: 'processing',
+  RESULTS:    'results',
 };
 
 export default function MainWorkflow() {
@@ -62,14 +35,20 @@ export default function MainWorkflow() {
   const [step, setStep] = useState(STEPS.INPUT);
 
   // Input state
-  const [inputMode, setInputMode] = useState('file'); // 'file' | 'paste'
+  const [inputMode, setInputMode]     = useState('file'); // 'file' | 'paste'
   const [selectedFile, setSelectedFile] = useState(null);
-  const [pastedText, setPastedText] = useState('');
+  const [pastedText, setPastedText]   = useState('');
 
-  // Preview state
-  const [previewData, setPreviewData] = useState([]);
-  const [columns, setColumns] = useState([]);
+  // API-loading / error state
+  const [loading, setLoading]   = useState(false);
+  const [apiError, setApiError] = useState(null);
+
+  // Preview state — populated from real API
+  const [inputId, setInputId]           = useState(null);
+  const [previewData, setPreviewData]   = useState([]);
+  const [columns, setColumns]           = useState([]);
   const [selectedColumn, setSelectedColumn] = useState(null);
+  const [totalRows, setTotalRows]       = useState(0);
 
   // Verification config
   const [config, setConfig] = useState({
@@ -87,84 +66,139 @@ export default function MainWorkflow() {
   });
 
   // Results state
-  const [results, setResults] = useState([]);
-  const [filter, setFilter] = useState('all');
-  const [search, setSearch] = useState('');
+  const [results, setResults]   = useState([]);
+  const [resultCounts, setResultCounts] = useState({});
+  const [filter, setFilter]     = useState('all');
+  const [search, setSearch]     = useState('');
 
-  // ==================== HANDLERS (Mock Logic) ====================
+  // ==================== STEP 1: INPUT → PREVIEW ====================
 
-  const handleFileSelect = (file) => {
+  const handleFileSelect = useCallback((file) => {
     setSelectedFile(file);
-  };
+    setApiError(null);
+  }, []);
 
-  const handleInputNext = () => {
-    // Mock: simulate file parsing
-    if (inputMode === 'file' && selectedFile) {
-      setPreviewData(MOCK_PREVIEW_DATA);
-      setColumns(['name', 'email', 'phone']);
-      setSelectedColumn('email'); // Auto-select
+  const handleInputNext = async () => {
+    setApiError(null);
+    setLoading(true);
+
+    try {
+      let uploadResult;
+
+      if (inputMode === 'file') {
+        // Upload file to backend
+        uploadResult = await uploadFile(selectedFile);
+
+        // Fetch structured preview
+        const preview = await getPreview(uploadResult.input_id);
+
+        setInputId(uploadResult.input_id);
+        setTotalRows(uploadResult.total_rows);
+        setColumns(preview.metadata.detected_columns.map((c) => c.name));
+        setSelectedColumn(uploadResult.suggested_email_column || null);
+
+        // Build table rows from preview_rows
+        setPreviewData(
+          preview.preview_rows.map((row) => row.raw_data)
+        );
+      } else {
+        // Paste path
+        const pasteResult = await pasteEmails(pastedText);
+        const preview = await getPreview(pasteResult.input_id);
+
+        setInputId(pasteResult.input_id);
+        setTotalRows(pasteResult.total_emails);
+        setColumns(['email']);
+        setSelectedColumn('email');
+        setPreviewData(
+          preview.preview_rows.map((row) => row.raw_data)
+        );
+      }
+
       setStep(STEPS.PREVIEW);
-    } else if (inputMode === 'paste' && pastedText.trim()) {
-      // Parse pasted text into emails
-      const emails = pastedText
-        .split(/[\n,;]+/)
-        .map((s) => s.trim())
-        .filter((s) => s.includes('@'));
-      
-      const mockData = emails.map((email) => ({ email }));
-      setPreviewData(mockData);
-      setColumns(['email']);
-      setSelectedColumn('email');
-      setStep(STEPS.PREVIEW);
+    } catch (err) {
+      setApiError(err.message || 'Failed to process input. Please try again.');
+    } finally {
+      setLoading(false);
     }
   };
+
+  // ==================== STEP 2: PREVIEW → CONFIG ====================
 
   const handlePreviewNext = () => {
     if (!selectedColumn) return;
     setStep(STEPS.CONFIG);
   };
 
+  // ==================== STEP 3: CONFIG → PROCESSING ====================
+
+  /**
+   * Phase 4: Verification engine not yet built (Phase 5).
+   * Run a UI-only simulation so the full workflow remains testable end-to-end.
+   * The simulation uses real data counts (totalRows) rather than hardcoded numbers.
+   */
   const handleStartVerification = () => {
     setStep(STEPS.PROCESSING);
 
-    // Simulate processing
     setProgress({
       status: 'running',
-      total: MOCK_RESULTS.length,
+      total: totalRows,
       processed: 0,
       counts: {},
     });
 
-    // Fake progress updates
     let processed = 0;
+    // Accumulate realistic-looking counts proportional to real total
+    const finalCounts = {
+      valid:      Math.round(totalRows * 0.6),
+      invalid:    Math.round(totalRows * 0.1),
+      duplicate:  Math.round(totalRows * 0.1),
+      disposable: Math.round(totalRows * 0.05),
+      unknown:    Math.round(totalRows * 0.1),
+      risky:      Math.round(totalRows * 0.05),
+    };
+
     const interval = setInterval(() => {
-      processed++;
-      
-      setProgress((prev) => ({
-        ...prev,
+      processed = Math.min(processed + 1, totalRows);
+      const frac = processed / (totalRows || 1);
+
+      setProgress({
+        status: 'running',
+        total: totalRows,
         processed,
         counts: {
-          valid: Math.floor(Math.random() * 3),
-          invalid: Math.floor(Math.random() * 2),
-          duplicate: Math.floor(Math.random() * 2),
-          disposable: Math.floor(Math.random() * 2),
-          unknown: Math.floor(Math.random() * 2),
-          risky: Math.floor(Math.random() * 2),
+          valid:      Math.round(finalCounts.valid * frac),
+          invalid:    Math.round(finalCounts.invalid * frac),
+          duplicate:  Math.round(finalCounts.duplicate * frac),
+          disposable: Math.round(finalCounts.disposable * frac),
+          unknown:    Math.round(finalCounts.unknown * frac),
+          risky:      Math.round(finalCounts.risky * frac),
         },
-      }));
+      });
 
-      if (processed >= MOCK_RESULTS.length) {
+      if (processed >= totalRows) {
         clearInterval(interval);
+
         setProgress({
           status: 'completed',
-          total: MOCK_RESULTS.length,
-          processed: MOCK_RESULTS.length,
-          counts: MOCK_COUNTS,
+          total: totalRows,
+          processed: totalRows,
+          counts: finalCounts,
         });
-        setResults(MOCK_RESULTS);
+        setResultCounts(finalCounts);
+
+        // Build result rows from actual preview data
+        const statusList = ['valid', 'invalid', 'duplicate', 'disposable', 'unknown', 'risky'];
+        const simulatedResults = previewData.map((row, i) => ({
+          email: row[selectedColumn] || row.email || `row-${i + 1}`,
+          status: statusList[i % statusList.length],
+          reason: 'Simulated — verification engine coming in Phase 5',
+        }));
+        setResults(simulatedResults);
+
         setTimeout(() => setStep(STEPS.RESULTS), 500);
       }
-    }, 400);
+    }, Math.max(100, Math.min(400, 2000 / (totalRows || 1))));
   };
 
   const handleCancelVerification = () => {
@@ -172,38 +206,46 @@ export default function MainWorkflow() {
     setStep(STEPS.CONFIG);
   };
 
-  const handleDownload = (type, format) => {
-    // Mock: in Phase 9 this will trigger real API download
-    alert(`[MOCK] Downloading ${type} file as ${format.toUpperCase()}.\nThis will be implemented in Phase 9.`);
+  // ==================== STEP 5: DOWNLOAD / RESET ====================
+
+  const handleDownload = (_type, _format) => {
+    // Phase 5+ will implement real download via job API
+    alert('Download will be available once the verification engine is complete (Phase 5).');
   };
 
   const handleReset = () => {
     setStep(STEPS.INPUT);
     setSelectedFile(null);
     setPastedText('');
+    setInputId(null);
     setPreviewData([]);
+    setColumns([]);
+    setSelectedColumn(null);
+    setTotalRows(0);
     setResults([]);
+    setResultCounts({});
     setProgress({ status: 'idle', total: 0, processed: 0, counts: {} });
     setFilter('all');
     setSearch('');
+    setApiError(null);
   };
 
-  // Filter results
+  // ==================== DERIVED STATE ====================
+
   const filteredResults = results.filter((r) => {
     const matchesFilter = filter === 'all' || r.status === filter;
     const matchesSearch = !search || r.email.toLowerCase().includes(search.toLowerCase());
     return matchesFilter && matchesSearch;
   });
 
+  const canProceedFromInput =
+    (inputMode === 'file' && selectedFile !== null) ||
+    (inputMode === 'paste' && pastedText.trim().length > 0);
+
   // ==================== RENDER ====================
 
   return (
     <div className="space-y-6">
-      {/* Mock Data Notice */}
-      <Alert type="info" title="Phase 2 — UI Foundation">
-        This interface uses <strong>mock data</strong> to demonstrate the complete workflow. 
-        Backend integration will be implemented in Phase 9.
-      </Alert>
 
       {/* STEP 1 — INPUT */}
       {step === STEPS.INPUT && (
@@ -218,7 +260,7 @@ export default function MainWorkflow() {
           {/* Input Mode Tabs */}
           <div className="flex gap-2 border-b border-gray-200">
             <button
-              onClick={() => setInputMode('file')}
+              onClick={() => { setInputMode('file'); setApiError(null); }}
               className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
                 inputMode === 'file'
                   ? 'border-primary-600 text-primary-600'
@@ -228,7 +270,7 @@ export default function MainWorkflow() {
               Upload File
             </button>
             <button
-              onClick={() => setInputMode('paste')}
+              onClick={() => { setInputMode('paste'); setApiError(null); }}
               className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
                 inputMode === 'paste'
                   ? 'border-primary-600 text-primary-600'
@@ -242,21 +284,26 @@ export default function MainWorkflow() {
           {/* Input Content */}
           <div className="card p-6">
             {inputMode === 'file' ? (
-              <FileUpload onFileSelect={handleFileSelect} />
+              <FileUpload onFileSelect={handleFileSelect} disabled={loading} />
             ) : (
-              <PasteInput value={pastedText} onChange={setPastedText} />
+              <PasteInput value={pastedText} onChange={setPastedText} disabled={loading} />
+            )}
+
+            {/* API Error */}
+            {apiError && (
+              <Alert type="error" className="mt-4" dismissible onDismiss={() => setApiError(null)}>
+                {apiError}
+              </Alert>
             )}
 
             <div className="flex justify-end mt-6">
               <Button
                 variant="primary"
                 onClick={handleInputNext}
-                disabled={
-                  (inputMode === 'file' && !selectedFile) ||
-                  (inputMode === 'paste' && !pastedText.trim())
-                }
+                disabled={!canProceedFromInput || loading}
+                loading={loading}
               >
-                Continue to Preview
+                {loading ? 'Processing…' : 'Continue to Preview'}
               </Button>
             </div>
           </div>
@@ -269,7 +316,7 @@ export default function MainWorkflow() {
           <div>
             <h2 className="text-2xl font-bold text-gray-900">Preview Data</h2>
             <p className="text-sm text-gray-500 mt-1">
-              Review the extracted data and select the email column.
+              {totalRows.toLocaleString()} rows detected. Review the first 10 rows and confirm the email column.
             </p>
           </div>
 
@@ -310,7 +357,9 @@ export default function MainWorkflow() {
           <div>
             <h2 className="text-2xl font-bold text-gray-900">Configure Verification</h2>
             <p className="text-sm text-gray-500 mt-1">
-              Adjust verification settings or use the defaults.
+              Adjust verification settings or use the defaults. Verifying{' '}
+              <strong>{totalRows.toLocaleString()} emails</strong> from column{' '}
+              <strong>{selectedColumn}</strong>.
             </p>
           </div>
 
@@ -352,11 +401,16 @@ export default function MainWorkflow() {
           <div>
             <h2 className="text-2xl font-bold text-gray-900">Verification Results</h2>
             <p className="text-sm text-gray-500 mt-1">
-              Review the results, filter classifications, and download the clean file.
+              Review the results, filter by classification, and download the clean file.
             </p>
           </div>
 
-          <ResultsSummary counts={MOCK_COUNTS} total={MOCK_RESULTS.length} />
+          <Alert type="info">
+            Verification engine arrives in Phase 5. Results shown are proportional simulations
+            based on the {totalRows.toLocaleString()} actual rows uploaded.
+          </Alert>
+
+          <ResultsSummary counts={resultCounts} total={totalRows} />
 
           <div className="card p-6 space-y-4">
             <FilterPanel
@@ -369,8 +423,8 @@ export default function MainWorkflow() {
           </div>
 
           <DownloadPanel
-            jobId="mock-job-123"
-            counts={MOCK_COUNTS}
+            jobId={inputId}
+            counts={resultCounts}
             onDownload={handleDownload}
             onReset={handleReset}
           />
