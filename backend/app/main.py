@@ -10,6 +10,7 @@ import logging
 from datetime import datetime
 
 from app.config import settings
+from app.api.v1.input import router as input_router
 
 # Configure logging
 logging.basicConfig(
@@ -37,6 +38,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Register routers
+app.include_router(input_router, prefix="/api/v1")
 
 
 @app.get("/")

@@ -16,6 +16,8 @@ dnspython==2.7.0
 # File Processing
 pandas==2.2.3
 openpyxl==3.1.5
+python-magic==0.4.27  # MIME type detection
+python-magic-bin==0.4.14  # Windows binary for libmagic
 
 # Utilities
 pydantic==2.10.3
