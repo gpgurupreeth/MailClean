@@ -204,12 +204,26 @@ Once the backend is running, you can access:
 - Temporary file lifecycle management
 - 53/53 backend tests passing (45 new tests added)
 
-### 🔜 Phase 4 — Frontend ↔ Backend Integration (Next)
+### ✅ Phase 4 — Frontend ↔ Backend Integration (COMPLETE)
 
-- Connect React upload/paste components to live API endpoints
-- Replace mock preview data with real API responses
-- Error handling and loading states
-- Column selector wired to detected columns
+- Axios API client (`src/services/api.js`) with upload, paste, preview, delete endpoints
+- MainWorkflow.jsx wired to live APIs: upload/paste → preview → config → processing → results
+- Loading states: spinner on buttons, disabled during API calls
+- Error handling: API errors surfaced in dismissible Alert components
+- Real data flow: row counts, column detection, preview rows all from backend
+- Processing simulation scaled to actual uploaded row count
+- 20/20 frontend tests passing
+- Full end-to-end integration verified
+
+### 🔜 Phase 5 — Email Verification Engine (Next)
+
+- Syntax validation (email-validator)
+- DNS checks (dnspython)
+- MX record lookup
+- Disposable domain detection
+- Duplicate detection
+- Email classification (valid, invalid, duplicate, disposable, unknown, risky)
+- Replace simulation with real verification logic
 
 ---
 
