@@ -204,26 +204,31 @@ Once the backend is running, you can access:
 - Temporary file lifecycle management
 - 53/53 backend tests passing (45 new tests added)
 
-### ✅ Phase 4 — Frontend ↔ Backend Integration (COMPLETE)
+### ✅ Phase 5 — Email Verification Engine (COMPLETE)
 
-- Axios API client (`src/services/api.js`) with upload, paste, preview, delete endpoints
-- MainWorkflow.jsx wired to live APIs: upload/paste → preview → config → processing → results
-- Loading states: spinner on buttons, disabled during API calls
-- Error handling: API errors surfaced in dismissible Alert components
-- Real data flow: row counts, column detection, preview rows all from backend
-- Processing simulation scaled to actual uploaded row count
+- Verification modules: syntax (RFC 5321/5322), DNS A/AAAA, MX records, disposable domain detection
+- Classification engine: priority-ordered decision tree (invalid → duplicate → disposable → no-MX → timeout → risky → valid)
+- Job store: in-memory state machine with 60-min TTL
+- Verification worker: bounded ThreadPoolExecutor (max 20 workers), rate limiting, cancellation support
+- API endpoints: POST /start, GET /progress, GET /results, POST /cancel
+- 102/102 backend tests passing (49 new tests added)
+
+### ✅ Phase 6 — Frontend Live Verification (COMPLETE)
+
+- useVerification custom hook: manages job lifecycle, 1s polling, auto-transitions to results
+- MainWorkflow.jsx: replaced simulation with live API calls
+  - Real progress bar with accurate counts
+  - Real results table with per-email status + reason
+  - Error handling for job failures
 - 20/20 frontend tests passing
-- Full end-to-end integration verified
+- Full end-to-end flow working: upload → preview → config → verify → results
 
-### 🔜 Phase 5 — Email Verification Engine (Next)
+### 🔜 Phase 7 — Download & Export (Next)
 
-- Syntax validation (email-validator)
-- DNS checks (dnspython)
-- MX record lookup
-- Disposable domain detection
-- Duplicate detection
-- Email classification (valid, invalid, duplicate, disposable, unknown, risky)
-- Replace simulation with real verification logic
+- Download API: POST /api/v1/download/prepare → GET /download/{token}/clean.csv
+- Support CSV and XLSX output formats
+- Split downloads: clean (valid + duplicates), excluded (invalid + disposable), all
+- Frontend: wire DownloadPanel to real download endpoints
 
 ---
 
