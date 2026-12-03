@@ -199,7 +199,7 @@ The engine (`verifier/engine.py`) runs each check in order and passes all result
 
 ### Step 14 — Job completes
 
-When the loop finishes, `complete_job(job_id, results, counts)` writes all results and final counts to the job store and sets status to "completed".
+When the loop finishes, `complete_job(job_id, results, counts, input_total)` writes all results, final counts, and the authoritative `input_total` to the job store and sets status to "completed".
 
 On the next poll tick, the frontend receives `status: "completed"`. The hook stops polling, then makes one final request to `GET /api/v1/verify/{job_id}/results` to retrieve all individual email results. It stores them in React state. The `useEffect` hook in `MainWorkflow.jsx` sees that `verification.progress.status === 'completed'` and advances to the RESULTS step.
 
@@ -489,11 +489,11 @@ idle → running → completed
 
 **`update_job_progress(job_id, processed, counts)`** takes `dict(counts)` — a copy of the counts dictionary from the worker. This is important: if you stored the reference to the original dictionary, the job store and the worker thread would share the same object, and reads in one place could see partial writes from the other.
 
-**`complete_job(job_id, results, counts)`** sets `processed = total` explicitly rather than trusting the loop counter. This ensures that after completion the progress is always shown as 100%.
+**`complete_job(job_id, results, counts, input_total)`** now takes `input_total` as a required argument — the total number of input rows, used as the authoritative denominator for all percentage calculations. It logs a warning if `sum(counts) != input_total` so any reconciliation bug is immediately visible in server logs. It sets `processed = input_total` explicitly rather than trusting the loop counter, ensuring the progress bar always reaches 100%. The `Job` dataclass field was renamed from `total` to `input_total` to make the semantics explicit; a `total` property is kept as an alias for API response compatibility.
 
 ### 5.15 Verification Worker (`app/workers/verification_worker.py`)
 
-**`get_executor()`** uses the lazy singleton pattern. `_executor` starts as `None`. The first call to `get_executor()` creates the pool and stores it in the module-level variable. All subsequent calls return the existing pool. This means the pool is only created when the first job is submitted, not at application startup.
+**`get_executor()`** uses the lazy singleton pattern. `_executor` starts as `None`. The first call creates the pool and stores it in the module-level variable. All subsequent calls return the existing pool. This means the pool is only created when the first job is submitted, not at application startup.
 
 The pool is created with `max_workers=settings.MAX_WORKERS` (default 20). This bounds memory and CPU usage. If 100 jobs were submitted simultaneously, they would each get a slot as workers become available — the pool queues work rather than creating unlimited threads.
 
@@ -505,7 +505,11 @@ The pool is created with `max_workers=settings.MAX_WORKERS` (default 20). This b
 
 This avoids shared mutable state between threads except through the locked job store.
 
-The `time.sleep(settings.REQUEST_DELAY)` after each DNS check is not wasted time — it is polite rate limiting. DNS resolvers are shared infrastructure. Sending 20 DNS requests per second from a single IP is considered abusive and may result in being temporarily blocked. At 0.1s delay, the application sends at most 10 DNS requests per second.
+**Blank rows are classified, not skipped.** The worker calls `_extract_email_rows(rows, email_column)` which returns every row including those with empty email cells. When `raw_value.strip()` is empty, the worker creates an INVALID result immediately without calling the verification engine. This ensures `len(results) == input_total` at the end of the loop.
+
+**An unrecognised status is caught and reclassified.** If the engine ever returned a status string not in the known set, the worker logs a warning, rewrites the status to INVALID, and appends a note to the reason. This prevents an unexpected status from silently corrupting the counts.
+
+The `time.sleep(settings.REQUEST_DELAY)` after each DNS check is polite rate limiting. DNS resolvers are shared infrastructure. At 0.1s delay, one job sends at most 10 DNS requests per second. With 20 concurrent jobs the peak is 200 requests/second. Increase `MAX_WORKERS` or decrease `REQUEST_DELAY` in `.env` for higher throughput.
 
 ### 5.16 Cleanup Worker (`app/workers/cleanup_worker.py`)
 
@@ -779,11 +783,28 @@ DNS lookups block the thread they run on. When Python calls `resolver.resolve('g
 
 The solution is a thread pool: run many DNS lookups in parallel, each on its own thread. `ThreadPoolExecutor(max_workers=20)` creates a pool of 20 worker threads. When a job is submitted, one thread picks it up and runs `_verify_batch()`. Because the batch processes emails sequentially (not all at once), the 20 threads each handle one job at a time, allowing 20 jobs to run simultaneously.
 
-Within a single job, emails are processed sequentially. This is a deliberate choice: processing them in parallel within a job would require passing `seen_emails` between threads, which is a concurrency hazard. Sequential processing keeps the deduplication logic simple and correct.
+```
+Main thread (asyncio event loop)
+├── serves all HTTP requests (non-blocking async def endpoints)
+├── returns /progress poll responses — reads from job_store with _store_lock
+└── submits jobs via executor.submit() — returns immediately, does not block
 
-**Thread safety in the job store:** When the worker thread calls `update_job_progress()`, it acquires `_store_lock`. When the API endpoint (running on the main event loop thread) calls `get_job()`, it also acquires `_store_lock`. These two operations cannot run at the same time — one will wait while the other holds the lock. This prevents the API from reading a half-updated counts dictionary.
+Worker thread 1  ──→  _verify_batch(job_1)  ──→  DNS lookups, classify, write progress
+Worker thread 2  ──→  _verify_batch(job_2)  ──→  DNS lookups, classify, write progress
+...up to MAX_WORKERS (default 20) threads
+```
 
-**Why not async/await for DNS?** Python's asyncio event loop runs on a single thread. For it to handle multiple DNS lookups at once, those lookups would need to be async-compatible. `dnspython` does have an async interface, but it is experimental and adds complexity. The thread pool approach is simpler: Python's thread pool handles the scheduling, and the GIL (Global Interpreter Lock) is released during I/O waits (DNS queries are I/O), so actual parallelism is achieved even with the GIL.
+**Within a single batch, emails are verified sequentially.** This is a deliberate choice: processing them in parallel within a job would require sharing the `seen_emails` deduplication set across threads. The set would need a lock, the lock would add overhead, and duplicate detection would become more complex. Sequential processing per job is simpler and correct. The parallelism is across jobs (up to 20 at once), not within a single job.
+
+**Thread safety in the job store:** When the worker thread calls `update_job_progress()`, it acquires `_store_lock`. When the API endpoint (running on the main event loop thread) calls `get_job()`, it also acquires `_store_lock`. These two operations cannot run at the same time — one will wait while the other holds the lock. This prevents the API from reading a half-updated counts dictionary. All reads and writes in both `job_store.py` and `input_store.py` go through the same lock pattern.
+
+**Counts are passed as copies, not references.** The worker calls `update_job_progress(job_id, idx, dict(counts))` — `dict(counts)` creates a shallow copy of the counts dictionary before passing it. If you passed the original dict reference, the job store and the worker thread would share the same object: a read in the API and a write in the worker could race. The copy eliminates this race.
+
+**Cancellation is cooperative, not forceful.** Python does not provide a way to kill a running thread from outside. Instead, the worker checks `get_job(job_id).status == "cancelled"` before processing each email. When the user cancels, the API sets the status to "cancelled" in the job store. The worker sees this on its next iteration and returns cleanly.
+
+**Why not async/await for DNS?** Python's asyncio event loop runs on a single thread. For it to handle multiple DNS lookups at once, those lookups would need to be async-compatible. `dnspython` does have an async interface, but it is experimental and adds complexity. The thread pool approach is simpler: Python's thread pool handles the scheduling, and the GIL (Global Interpreter Lock) is released during I/O waits (DNS queries are I/O), so actual parallelism is achieved even with the GIL. Two threads both waiting on DNS responses are genuinely running in parallel — the GIL is not held during the wait.
+
+**Rate limiting:** The `REQUEST_DELAY` sleep (default 0.1 s) runs between each DNS check within a job. This limits one job to roughly 10 DNS requests per second. With 20 concurrent jobs the peak is 200 DNS requests/second. For typical internal use this is fine. DNS resolvers will begin throttling at a few hundred requests/second from a single IP. To adjust throughput, change `MAX_WORKERS` and `REQUEST_DELAY` in `backend/.env`.
 
 ---
 
@@ -811,6 +832,32 @@ The application has no database. All state lives in Python dictionaries in memor
 **What happens on server restart:** Everything in `_store` is gone. The dicts are process-local. No data persists. This is intentional — the application processes one file at a time for internal use. If persistence were needed, a database like SQLite or Redis would be added.
 
 **Memory estimation:** A 50,000-row job with one column per row stores approximately 4 MB of row data in memory (each email string is ~25 bytes, plus dict overhead, plus 50,000 result objects). The in-memory results for a completed job add another ~6 MB. Total peak usage for one active job: roughly 15–20 MB, well within available server memory.
+
+---
+
+## 10a. The Counts Reconciliation Invariant
+
+Every job enforces a hard invariant at completion:
+
+```
+sum(counts.values()) == input_total
+```
+
+Where `input_total` is the number of rows in the original uploaded file or paste — not the number of non-blank email cells, not the number of syntactically valid emails. Every single row produces exactly one classification and is counted exactly once.
+
+**How the invariant is maintained:**
+
+1. **The CSV parser preserves blank rows.** Previously, `parse_csv` dropped rows where every cell was empty. If a file had 1,000 rows but 50 had blank email cells, `total_rows` was 950 and the counts only summed to 950 — 50 records silently lost. The fix: blank rows are now kept as all-empty-string dicts `{"email": ""}`.
+
+2. **The worker classifies blank cells as INVALID.** When `_verify_batch` encounters a row whose email value is empty after stripping, it immediately produces `{"status": "invalid", "reason": "Empty email value in this row"}` without calling the verification engine.
+
+3. **`input_total` is the authoritative denominator.** The `Job` dataclass stores `input_total` (the field was renamed from `total` to make the semantics explicit). `complete_job()` logs a warning if `sum(counts) != input_total` before writing, so any future regression is immediately visible in the server logs.
+
+4. **Both `/progress` and `/results` use `job.input_total`.** The frontend reads `verification.progress.total` as the denominator for all percentage calculations — it comes from the backend, not from the `totalRows` state variable set at upload time.
+
+5. **The disposable domain list was corrected.** `example.com`, `example.org`, `example.net`, and `test.com` were incorrectly listed as disposable email providers. They are RFC 2606 reserved documentation/testing domains. Addresses like `alice@test.com` were silently classified as DISPOSABLE instead of going through normal DNS/MX checks, making every category count wrong. These four domains were removed from `disposable_domains.txt`.
+
+**Why this matters:** Without this invariant, the results summary shows numbers that don't add up to the total. A user uploading 10,000 addresses and seeing "5,800 valid + 1,200 invalid + 800 duplicate + 600 disposable + 400 unknown = 8,800" would have 1,200 records unaccounted for. With the invariant, every number on the screen is consistent and auditable.
 
 ---
 
@@ -900,8 +947,8 @@ The final counts: **147 backend tests** (all passing), **23 frontend tests** (al
 **DNS checks prove domain deliverability, not mailbox existence**  
 MX records confirm that a domain has mail servers. They do not confirm that `alice@domain.com` is a real mailbox. Many domains have catch-all configurations where every email address (including `zzz999@domain.com`) appears to be valid because the server accepts everything and routes it somewhere. SMTP probing (connecting to the mail server and asking "does this mailbox exist?") would be more accurate, but most mail servers block it, and legitimate mail servers increasingly return false positives to prevent spam list harvesting. SMTP probing is disabled by default.
 
-**The disposable domain list has 25 entries**  
-There are thousands of known disposable email providers. The list in `app/data/disposable_domains.txt` covers only the most common ones. To improve coverage, replace the file contents with a community-maintained list. The loading code requires no changes — it reads whatever is in the file.
+**The disposable domain list has 20 entries — and must not include RFC 2606 reserved domains**
+There are thousands of known disposable email providers. The list in `app/data/disposable_domains.txt` covers only the most common ones. Crucially, `example.com`, `example.org`, `example.net`, and `test.com` must never appear in this list — they are IANA/RFC 2606 reserved domains for documentation and testing, not throwaway email services. Including them causes every test address like `alice@test.com` to be classified as DISPOSABLE rather than going through normal DNS/MX checks, breaking all category counts. To improve real-world coverage, replace the file contents with a community-maintained list such as the one at `https://github.com/disposable-email-domains/disposable-email-domains`. The loading code requires no changes — it reads whatever is in the file.
 
 **No persistence across server restarts**  
 Restarting the backend process clears all uploaded data, in-progress jobs, and results. This is a fundamental consequence of using in-memory storage. If the server restarts while a 10-minute verification job is running, the job is lost. For the intended use case (processing one file at a time in an internal tool), this is acceptable. Adding SQLite or Redis would solve this if persistence were required.

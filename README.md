@@ -182,10 +182,44 @@ mail-validator/
 | Decision | Choice | Reason |
 |----------|--------|--------|
 | Storage | In-memory only | No database required; 60-min TTL suits one-time batch jobs |
-| Concurrency | `ThreadPoolExecutor` (max 20) | Bounded — prevents DNS resolver flooding |
+| Concurrency | `ThreadPoolExecutor` (max 20 workers) | Bounded — prevents DNS resolver flooding; each job runs on one thread |
 | Verification | Independent engine | No Reacher dependency; full control over classification logic |
 | State (frontend) | Local React state + custom hook | No Redux needed for a single-workflow app |
 | Download | Direct URL (`window.open`) | Browser handles `Content-Disposition` natively; no blob management needed |
+| Counts invariant | `sum(counts) == input_total` enforced at completion | Every input row produces exactly one classification; no rows dropped or double-counted |
+
+---
+
+## Multithreading
+
+The application uses Python's `ThreadPoolExecutor` for verification. When a job starts, it is submitted to the pool and the HTTP request returns immediately (202 Accepted). The actual DNS lookups and classification run on a background thread.
+
+```
+Main thread (asyncio event loop)
+├── serves all HTTP requests (non-blocking)
+├── returns /progress poll responses from job_store (lock-protected read)
+└── submits jobs to thread pool (non-blocking)
+
+Worker thread 1 ──→ _verify_batch(job_1) — DNS lookups, classify
+Worker thread 2 ──→ _verify_batch(job_2) — DNS lookups, classify
+...up to MAX_WORKERS threads
+```
+
+**Within a single batch, emails are verified sequentially.** Parallelising within a batch would require sharing the `seen_emails` deduplication set across threads, which needs locking and complicates the logic. Sequential processing per job is simpler and correct.
+
+**Thread safety:** All reads and writes to the job store and input store go through a `threading.Lock`. This prevents a worker thread writing progress and the API thread reading it at the same time from corrupting the shared dict.
+
+**Rate limiting:** Each DNS request is followed by `time.sleep(REQUEST_DELAY)` (default 0.1 s). With 20 concurrent jobs this is at most 200 DNS requests/second. Increase `MAX_WORKERS` or decrease `REQUEST_DELAY` in `.env` for higher throughput; DNS resolvers will throttle aggressively above a few hundred requests/second from a single IP.
+
+**The GIL is not a problem here.** Python's Global Interpreter Lock prevents two threads from executing Python bytecode simultaneously, but it is released during I/O waits — and DNS lookups are pure I/O. So 20 threads each blocked on a DNS response are all truly waiting in parallel.
+
+To adjust:
+
+```env
+# backend/.env
+MAX_WORKERS=50       # increase for more concurrent jobs
+REQUEST_DELAY=0.05   # decrease for faster per-job throughput
+```
 
 ---
 
@@ -206,7 +240,7 @@ mail-validator/
 
 - **DNS accuracy** — MX records prove a domain can receive mail; they don't prove an individual mailbox exists
 - **SMTP probing** — disabled by default; many providers block or lie in SMTP responses
-- **Disposable list** — 25 hand-curated domains; expand `app/data/disposable_domains.txt` with community lists as needed
+- **Disposable list** — 20 hand-curated domains (RFC 2606 reserved domains such as `example.com` and `test.com` are explicitly excluded — they are documentation/test domains, not disposable email providers); expand `app/data/disposable_domains.txt` with community lists as needed
 - **No persistence** — restarting the server loses all in-progress jobs
 - **Single-node only** — in-memory stores are not shared across multiple processes
 
@@ -224,5 +258,6 @@ mail-validator/
 | 6 | ✅ Complete | Live verification frontend (useVerification hook, real progress polling) |
 | 7 | ✅ Complete | Download & export (CSV/XLSX for clean, excluded, all) |
 | 8 | ✅ Complete | Error boundaries, security hardening, background cleanup |
+| 9 | ✅ Complete | Counts reconciliation — `sum(counts) == input_total` guaranteed; blank rows preserved; disposable list corrected |
 
-**Current test counts:** 147 backend · 23 frontend · 170 total — all passing.
+**Current test counts:** 159 backend · 23 frontend · 182 total — all passing.
