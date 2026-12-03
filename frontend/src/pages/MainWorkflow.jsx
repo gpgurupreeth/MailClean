@@ -1,11 +1,11 @@
 /**
  * MainWorkflow — Single-page email verification workflow.
- * Phase 4: Connected to live backend API endpoints.
+ * Phase 6: Connected to live backend verification API — real job polling, real results.
  *
  * Steps: INPUT → PREVIEW → CONFIG → PROCESSING → RESULTS
  */
 
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import FileUpload from '../components/upload/FileUpload.jsx';
 import PasteInput from '../components/upload/PasteInput.jsx';
 import DataPreview from '../components/preview/DataPreview.jsx';
@@ -18,8 +18,8 @@ import ResultsTable from '../components/results/ResultsTable.jsx';
 import DownloadPanel from '../components/download/DownloadPanel.jsx';
 import Button from '../components/ui/Button.jsx';
 import Alert from '../components/ui/Alert.jsx';
-import Spinner from '../components/ui/Spinner.jsx';
 import { uploadFile, pasteEmails, getPreview } from '../services/api.js';
+import { useVerification } from '../hooks/useVerification.js';
 
 // Workflow steps
 const STEPS = {
@@ -35,20 +35,20 @@ export default function MainWorkflow() {
   const [step, setStep] = useState(STEPS.INPUT);
 
   // Input state
-  const [inputMode, setInputMode]     = useState('file'); // 'file' | 'paste'
+  const [inputMode, setInputMode]       = useState('file'); // 'file' | 'paste'
   const [selectedFile, setSelectedFile] = useState(null);
-  const [pastedText, setPastedText]   = useState('');
+  const [pastedText, setPastedText]     = useState('');
 
   // API-loading / error state
   const [loading, setLoading]   = useState(false);
   const [apiError, setApiError] = useState(null);
 
   // Preview state — populated from real API
-  const [inputId, setInputId]           = useState(null);
-  const [previewData, setPreviewData]   = useState([]);
-  const [columns, setColumns]           = useState([]);
+  const [inputId, setInputId]               = useState(null);
+  const [previewData, setPreviewData]       = useState([]);
+  const [columns, setColumns]               = useState([]);
   const [selectedColumn, setSelectedColumn] = useState(null);
-  const [totalRows, setTotalRows]       = useState(0);
+  const [totalRows, setTotalRows]           = useState(0);
 
   // Verification config
   const [config, setConfig] = useState({
@@ -57,19 +57,12 @@ export default function MainWorkflow() {
     keepUnknown: true,
   });
 
-  // Processing state
-  const [progress, setProgress] = useState({
-    status: 'idle',
-    total: 0,
-    processed: 0,
-    counts: {},
-  });
+  // Verification hook — manages job lifecycle + polling
+  const verification = useVerification();
 
-  // Results state
-  const [results, setResults]   = useState([]);
-  const [resultCounts, setResultCounts] = useState({});
-  const [filter, setFilter]     = useState('all');
-  const [search, setSearch]     = useState('');
+  // Results state (filtered)
+  const [filter, setFilter] = useState('all');
+  const [search, setSearch] = useState('');
 
   // ==================== STEP 1: INPUT → PREVIEW ====================
 
@@ -132,85 +125,35 @@ export default function MainWorkflow() {
 
   // ==================== STEP 3: CONFIG → PROCESSING ====================
 
-  /**
-   * Phase 4: Verification engine not yet built (Phase 5).
-   * Run a UI-only simulation so the full workflow remains testable end-to-end.
-   * The simulation uses real data counts (totalRows) rather than hardcoded numbers.
-   */
-  const handleStartVerification = () => {
+  const handleStartVerification = async () => {
     setStep(STEPS.PROCESSING);
 
-    setProgress({
-      status: 'running',
-      total: totalRows,
-      processed: 0,
-      counts: {},
+    // Start verification job via hook
+    await verification.start(inputId, {
+      emailColumn: selectedColumn,
+      checkDns: config.checkDns,
+      excludeDisposable: config.excludeDisposable,
+      keepUnknown: config.keepUnknown,
     });
-
-    let processed = 0;
-    // Accumulate realistic-looking counts proportional to real total
-    const finalCounts = {
-      valid:      Math.round(totalRows * 0.6),
-      invalid:    Math.round(totalRows * 0.1),
-      duplicate:  Math.round(totalRows * 0.1),
-      disposable: Math.round(totalRows * 0.05),
-      unknown:    Math.round(totalRows * 0.1),
-      risky:      Math.round(totalRows * 0.05),
-    };
-
-    const interval = setInterval(() => {
-      processed = Math.min(processed + 1, totalRows);
-      const frac = processed / (totalRows || 1);
-
-      setProgress({
-        status: 'running',
-        total: totalRows,
-        processed,
-        counts: {
-          valid:      Math.round(finalCounts.valid * frac),
-          invalid:    Math.round(finalCounts.invalid * frac),
-          duplicate:  Math.round(finalCounts.duplicate * frac),
-          disposable: Math.round(finalCounts.disposable * frac),
-          unknown:    Math.round(finalCounts.unknown * frac),
-          risky:      Math.round(finalCounts.risky * frac),
-        },
-      });
-
-      if (processed >= totalRows) {
-        clearInterval(interval);
-
-        setProgress({
-          status: 'completed',
-          total: totalRows,
-          processed: totalRows,
-          counts: finalCounts,
-        });
-        setResultCounts(finalCounts);
-
-        // Build result rows from actual preview data
-        const statusList = ['valid', 'invalid', 'duplicate', 'disposable', 'unknown', 'risky'];
-        const simulatedResults = previewData.map((row, i) => ({
-          email: row[selectedColumn] || row.email || `row-${i + 1}`,
-          status: statusList[i % statusList.length],
-          reason: 'Simulated — verification engine coming in Phase 5',
-        }));
-        setResults(simulatedResults);
-
-        setTimeout(() => setStep(STEPS.RESULTS), 500);
-      }
-    }, Math.max(100, Math.min(400, 2000 / (totalRows || 1))));
   };
 
   const handleCancelVerification = () => {
-    setProgress((prev) => ({ ...prev, status: 'cancelled' }));
+    verification.cancel();
     setStep(STEPS.CONFIG);
   };
+
+  // When job completes → move to RESULTS
+  useEffect(() => {
+    if (verification.progress.status === 'completed' && step === STEPS.PROCESSING) {
+      setStep(STEPS.RESULTS);
+    }
+  }, [verification.progress.status, step]);
 
   // ==================== STEP 5: DOWNLOAD / RESET ====================
 
   const handleDownload = (_type, _format) => {
-    // Phase 5+ will implement real download via job API
-    alert('Download will be available once the verification engine is complete (Phase 5).');
+    // Phase 7+ will implement real download API
+    alert('Download will be available in Phase 7.');
   };
 
   const handleReset = () => {
@@ -222,17 +165,15 @@ export default function MainWorkflow() {
     setColumns([]);
     setSelectedColumn(null);
     setTotalRows(0);
-    setResults([]);
-    setResultCounts({});
-    setProgress({ status: 'idle', total: 0, processed: 0, counts: {} });
     setFilter('all');
     setSearch('');
     setApiError(null);
+    verification.reset();
   };
 
   // ==================== DERIVED STATE ====================
 
-  const filteredResults = results.filter((r) => {
+  const filteredResults = verification.results.filter((r) => {
     const matchesFilter = filter === 'all' || r.status === filter;
     const matchesSearch = !search || r.email.toLowerCase().includes(search.toLowerCase());
     return matchesFilter && matchesSearch;
@@ -388,8 +329,14 @@ export default function MainWorkflow() {
             </p>
           </div>
 
+          {verification.error && (
+            <Alert type="error" dismissible onDismiss={() => verification.reset()}>
+              {verification.error}
+            </Alert>
+          )}
+
           <ProgressTracker
-            progress={progress}
+            progress={verification.progress}
             onCancel={handleCancelVerification}
           />
         </div>
@@ -405,12 +352,7 @@ export default function MainWorkflow() {
             </p>
           </div>
 
-          <Alert type="info">
-            Verification engine arrives in Phase 5. Results shown are proportional simulations
-            based on the {totalRows.toLocaleString()} actual rows uploaded.
-          </Alert>
-
-          <ResultsSummary counts={resultCounts} total={totalRows} />
+          <ResultsSummary counts={verification.progress.counts} total={totalRows} />
 
           <div className="card p-6 space-y-4">
             <FilterPanel
@@ -424,7 +366,7 @@ export default function MainWorkflow() {
 
           <DownloadPanel
             jobId={inputId}
-            counts={resultCounts}
+            counts={verification.progress.counts}
             onDownload={handleDownload}
             onReset={handleReset}
           />

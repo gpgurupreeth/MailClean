@@ -94,6 +94,55 @@ export const deleteInput = async (inputId) => {
 };
 
 /**
+ * Start a verification job.
+ * @param {string} inputId - The input ID from upload/paste
+ * @param {object} config - Verification config: { email_column, check_dns, exclude_disposable, keep_unknown }
+ * @returns {Promise<{job_id: string, status: string, total: number, processed: number, counts: object}>}
+ */
+export const startVerification = async (inputId, config) => {
+  const response = await apiClient.post('/api/v1/verify/start', {
+    input_id: inputId,
+    config: {
+      email_column: config.emailColumn || 'email',
+      check_dns: config.checkDns !== false,
+      exclude_disposable: config.excludeDisposable !== false,
+      keep_unknown: config.keepUnknown !== false,
+    },
+  });
+  return response.data;
+};
+
+/**
+ * Poll job progress.
+ * @param {string} jobId - The job ID returned from startVerification
+ * @returns {Promise<{job_id: string, status: string, total: number, processed: number, counts: object}>}
+ */
+export const getJobProgress = async (jobId) => {
+  const response = await apiClient.get(`/api/v1/verify/${jobId}/progress`);
+  return response.data;
+};
+
+/**
+ * Get full verification results for a completed job.
+ * @param {string} jobId - The job ID
+ * @returns {Promise<{job_id: string, total: number, counts: object, results: array}>}
+ */
+export const getJobResults = async (jobId) => {
+  const response = await apiClient.get(`/api/v1/verify/${jobId}/results`);
+  return response.data;
+};
+
+/**
+ * Cancel a running verification job.
+ * @param {string} jobId - The job ID to cancel
+ * @returns {Promise<{message: string}>}
+ */
+export const cancelJob = async (jobId) => {
+  const response = await apiClient.post(`/api/v1/verify/${jobId}/cancel`);
+  return response.data;
+};
+
+/**
  * Health check endpoint.
  * @returns {Promise<{status: string, timestamp: string, service: string, version: string}>}
  */
