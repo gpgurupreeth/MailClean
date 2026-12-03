@@ -1,0 +1,28 @@
+# MailClean Pro - Backend Dependencies
+# Python 3.13+
+
+# Web Framework
+fastapi==0.115.5
+uvicorn[standard]==0.32.1
+python-multipart==0.0.20
+
+# Environment & Configuration
+python-dotenv==1.0.1
+
+# Email Verification
+email-validator==2.2.0
+dnspython==2.7.0
+
+# File Processing
+pandas==2.2.3
+openpyxl==3.1.5
+
+# Utilities
+pydantic==2.10.3
+pydantic-settings==2.6.1
+
+# Testing
+pytest==8.3.4
+pytest-asyncio==0.24.0
+httpx==0.28.1
+pytest-cov==6.0.0
