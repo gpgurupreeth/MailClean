@@ -1,5 +1,5 @@
 # MailClean Pro - Backend Dependencies
-# Python 3.13+
+# Python 3.12+
 
 # Web Framework
 fastapi==0.115.5
@@ -16,8 +16,8 @@ dnspython==2.7.0
 # File Processing
 pandas==2.2.3
 openpyxl==3.1.5
-python-magic==0.4.27  # MIME type detection
-python-magic-bin==0.4.14  # Windows binary for libmagic
+python-magic==0.4.27          # MIME detection interface (all platforms)
+python-magic-bin==0.4.14 ; sys_platform == "win32"  # Windows binary only
 
 # Utilities
 pydantic==2.10.3
